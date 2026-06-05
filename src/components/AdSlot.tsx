@@ -40,6 +40,9 @@ export default function AdSlot({
     let cancelled = false;
 
     async function load() {
+      const el = ref.current;
+      if (!el) return;
+
       const envKey =
         snippetFile === "adsterra-reward.html"
           ? process.env.NEXT_PUBLIC_ADSTERRA_REWARD_HTML
