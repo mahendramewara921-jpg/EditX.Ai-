@@ -1,14 +1,33 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+export type AdSlotKind = "sticky" | "reward";
 
 type AdSlotProps = {
-  /** Path under /public/ads/ e.g. "adsterra-sticky.html" */
-  snippetFile?: string;
-  /** Fallback when no snippet file or env */
+  kind: AdSlotKind;
   placeholder?: string;
   className?: string;
-  minHeight?: number;
+};
+
+const SLOT_CONFIG: Record<
+  AdSlotKind,
+  { keyEnv: string; htmlEnv: string; width: number; height: number; file: string }
+> = {
+  sticky: {
+    keyEnv: "NEXT_PUBLIC_ADSTERRA_STICKY_KEY",
+    htmlEnv: "NEXT_PUBLIC_ADSTERRA_STICKY_HTML",
+    width: 320,
+    height: 50,
+    file: "adsterra-sticky.html",
+  },
+  reward: {
+    keyEnv: "NEXT_PUBLIC_ADSTERRA_REWARD_KEY",
+    htmlEnv: "NEXT_PUBLIC_ADSTERRA_REWARD_HTML",
+    width: 300,
+    height: 250,
+    file: "adsterra-reward.html",
+  },
 };
 
 function runScripts(container: HTMLElement) {
@@ -23,15 +42,40 @@ function runScripts(container: HTMLElement) {
   });
 }
 
+function buildAdsterraIframeHtml(adKey: string, width: number, height: number) {
+  const host =
+    process.env.NEXT_PUBLIC_ADSTERRA_INVOKE_HOST?.trim() || "www.highperformanceformat.com";
+  const atOptions = JSON.stringify({
+    key: adKey,
+    format: "iframe",
+    height,
+    width,
+    params: {},
+  });
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;min-height:${height}px}</style></head><body><script>atOptions=${atOptions};<\/script><script src="https://${host}/${adKey}/invoke.js"><\/script></body></html>`;
+}
+
 export default function AdSlot({
-  snippetFile,
+  kind,
   placeholder = "Advertisement",
   className = "",
-  minHeight = 90,
 }: AdSlotProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [hasAd, setHasAd] = useState(false);
+  const [iframeSrc, setIframeSrc] = useState<string | null>(null);
+
+  const cfg = SLOT_CONFIG[kind];
+  const minHeight = cfg.height + 8;
+
+  const adKey = useMemo(() => {
+    const stickyKey = process.env.NEXT_PUBLIC_ADSTERRA_STICKY_KEY?.trim() || "";
+    const rewardKey = process.env.NEXT_PUBLIC_ADSTERRA_REWARD_KEY?.trim() || "";
+    if (kind === "sticky") return stickyKey;
+    // Fall back to sticky key if reward-specific key is not configured
+    return rewardKey || stickyKey;
+  }, [kind]);
 
   useEffect(() => {
     const el = ref.current;
@@ -43,14 +87,23 @@ export default function AdSlot({
       const el = ref.current;
       if (!el) return;
 
-      const envKey =
-        snippetFile === "adsterra-reward.html"
-          ? process.env.NEXT_PUBLIC_ADSTERRA_REWARD_HTML
-          : snippetFile === "adsterra-sticky.html"
-            ? process.env.NEXT_PUBLIC_ADSTERRA_STICKY_HTML
-            : undefined;
+      el.innerHTML = "";
+      setIframeSrc(null);
 
-      const htmlFromEnv = envKey?.trim();
+      if (adKey) {
+        if (!cancelled) {
+          setIframeSrc(buildAdsterraIframeHtml(adKey, cfg.width, cfg.height));
+          setHasAd(true);
+          setReady(true);
+        }
+        return;
+      }
+
+      const htmlFromEnv =
+        kind === "sticky"
+          ? process.env.NEXT_PUBLIC_ADSTERRA_STICKY_HTML?.trim()
+          : process.env.NEXT_PUBLIC_ADSTERRA_REWARD_HTML?.trim();
+
       if (htmlFromEnv) {
         el.innerHTML = htmlFromEnv;
         runScripts(el);
@@ -61,17 +114,12 @@ export default function AdSlot({
         return;
       }
 
-      if (!snippetFile) {
-        setReady(true);
-        return;
-      }
-
       try {
-        const res = await fetch(`/ads/${snippetFile}`);
+        const res = await fetch(`/ads/${cfg.file}`);
         if (!res.ok) throw new Error("missing");
         const html = await res.text();
         if (html.includes("PASTE_ADSTERRA") || html.trim().length < 20) {
-          setReady(true);
+          if (!cancelled) setReady(true);
           return;
         }
         el.innerHTML = html;
@@ -89,19 +137,33 @@ export default function AdSlot({
     return () => {
       cancelled = true;
     };
-  }, [snippetFile]);
+  }, [adKey, cfg.file, cfg.height, cfg.width, kind]);
 
   return (
     <div
       className={`relative overflow-hidden flex items-center justify-center ${className}`}
       style={{ minHeight }}
     >
-      <div ref={ref} className="w-full min-h-[inherit] flex items-center justify-center" />
+      {iframeSrc ? (
+        <iframe
+          title={`Adsterra ${kind}`}
+          srcDoc={iframeSrc}
+          width={cfg.width}
+          height={cfg.height}
+          className="border-0 max-w-full"
+          sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-top-navigation allow-forms"
+          loading="lazy"
+        />
+      ) : (
+        <div ref={ref} className="w-full min-h-[inherit] flex items-center justify-center" />
+      )}
       {ready && !hasAd && (
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3 pointer-events-none">
           <span className="text-zinc-600 uppercase tracking-wider text-[10px]">Ad</span>
           <p className="text-zinc-500 text-xs mt-1">{placeholder}</p>
-          <p className="text-zinc-600 text-[10px] mt-1">Adsterra code → public/ads/ or .env</p>
+          <p className="text-zinc-600 text-[10px] mt-1">
+            .env.local → NEXT_PUBLIC_ADSTERRA_{kind === "sticky" ? "STICKY" : "REWARD"}_KEY
+          </p>
         </div>
       )}
     </div>

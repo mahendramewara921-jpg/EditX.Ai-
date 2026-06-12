@@ -1,4 +1,5 @@
 import { createServerSupabase, createAnonymousSupabase } from "./supabase-server";
+import { memoryEnsure, memoryGet, memorySave } from "./credits-store";
 
 export const BATCH_SIZE = 5;
 export const DAILY_LIMIT = 30;
@@ -23,15 +24,15 @@ type CreditRow = {
   ads_watched?: number | null;
 };
 
+function supabaseConfigured() {
+  return !!(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+}
+
 function resolveWallet(row: CreditRow): number {
   if (typeof row.wallet === "number") return Math.max(0, row.wallet);
   return Math.max(0, Math.min(BATCH_SIZE, DAILY_LIMIT - row.count));
 }
 
-/**
- * Use anonymous client for IP lookups (avoids cookie overhead).
- * Falls back to server client for user_id lookups (needs auth context).
- */
 async function getDb(keyField: "ip" | "user_id") {
   if (keyField === "ip") {
     return createAnonymousSupabase();
@@ -40,12 +41,13 @@ async function getDb(keyField: "ip" | "user_id") {
 }
 
 async function getRow(supabase: any, keyField: "ip" | "user_id", key: string) {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("credits")
     .select("count, wallet, ads_watched")
     .eq(keyField, key)
     .eq("date", today())
     .maybeSingle();
+  if (error) throw error;
   return data as CreditRow | null;
 }
 
@@ -54,23 +56,62 @@ async function ensureRow(
   keyField: "ip" | "user_id",
   key: string
 ): Promise<CreditRow> {
-  const existing = await getRow(supabase, keyField, key);
-  if (existing) return existing;
+  try {
+    const existing = await getRow(supabase, keyField, key);
+    if (existing) return existing;
 
-  const insertData =
-    keyField === "user_id"
-      ? { user_id: key, date: today(), count: 0, wallet: BATCH_SIZE, ads_watched: 0 }
-      : { ip: key, date: today(), count: 0, wallet: BATCH_SIZE, ads_watched: 0 };
+    const insertData =
+      keyField === "user_id"
+        ? { user_id: key, date: today(), count: 0, wallet: BATCH_SIZE, ads_watched: 0 }
+        : { ip: key, date: today(), count: 0, wallet: BATCH_SIZE, ads_watched: 0 };
 
-  const { data, error } = await supabase.from("credits").insert(insertData as any).select("count, wallet, ads_watched").single();
+    const { data, error } = await supabase
+      .from("credits")
+      .insert(insertData as any)
+      .select("count, wallet, ads_watched")
+      .single();
 
-  if (error) {
-    const retry = await getRow(supabase, keyField, key);
-    if (retry) return retry;
-    return { count: 0, wallet: BATCH_SIZE, ads_watched: 0 };
+    if (error) {
+      const retry = await getRow(supabase, keyField, key);
+      if (retry) return retry;
+      throw error;
+    }
+
+    return data as CreditRow;
+  } catch {
+    return memoryEnsure(keyField, key);
   }
+}
 
-  return data as CreditRow;
+async function persistRow(
+  supabase: any,
+  keyField: "ip" | "user_id",
+  key: string,
+  row: CreditRow
+) {
+  memorySave(keyField, key, {
+    count: row.count ?? 0,
+    wallet: resolveWallet(row),
+    ads_watched: row.ads_watched ?? 0,
+  });
+
+  if (!supabaseConfigured()) return;
+
+  try {
+    const { error } = await supabase
+      .from("credits")
+      .update({
+        wallet: resolveWallet(row),
+        count: row.count ?? 0,
+        ads_watched: row.ads_watched ?? 0,
+      })
+      .eq(keyField, key)
+      .eq("date", today());
+
+    if (error) throw error;
+  } catch (err) {
+    console.error("persistRow fallback to memory:", err);
+  }
 }
 
 function toStatus(row: CreditRow): CreditStatus {
@@ -89,23 +130,31 @@ function toStatus(row: CreditRow): CreditStatus {
   };
 }
 
+async function loadRow(keyField: "ip" | "user_id", key: string): Promise<CreditRow> {
+  const mem = memoryGet(keyField, key);
+  if (mem) return mem;
+
+  if (!supabaseConfigured()) {
+    return memoryEnsure(keyField, key);
+  }
+
+  try {
+    const supabase = await getDb(keyField);
+    return await ensureRow(supabase, keyField, key);
+  } catch {
+    return memoryEnsure(keyField, key);
+  }
+}
+
 export async function getCreditStatus(ip: string, userId?: string): Promise<CreditStatus> {
   try {
     const keyField = userId ? "user_id" : "ip";
     const key = userId || ip;
-    const supabase = await getDb(keyField);
-    const row = await ensureRow(supabase, keyField, key);
+    const row = await loadRow(keyField, key);
     return toStatus(row);
   } catch (err) {
     console.error("getCreditStatus error:", err);
-    return {
-      wallet: BATCH_SIZE,
-      dailyUsed: 0,
-      dailyLimit: DAILY_LIMIT,
-      batchSize: BATCH_SIZE,
-      canWatchAd: false,
-      dailyExhausted: false,
-    };
+    return toStatus(memoryEnsure(userId ? "user_id" : "ip", userId || ip));
   }
 }
 
@@ -115,30 +164,45 @@ export async function getCredits(ip: string, userId?: string): Promise<number> {
   return status.wallet;
 }
 
-export async function deductCredit(ip: string, userId?: string): Promise<boolean> {
+export async function deductCredit(ip: string, userId?: string): Promise<CreditStatus | null> {
   try {
     const keyField = userId ? "user_id" : "ip";
     const key = userId || ip;
-    const supabase = await getDb(keyField);
-    const row = await ensureRow(supabase, keyField, key);
+    const row = await loadRow(keyField, key);
     const wallet = resolveWallet(row);
     const dailyUsed = row.count ?? 0;
 
-    if (dailyUsed >= DAILY_LIMIT || wallet <= 0) return false;
+    if (dailyUsed >= DAILY_LIMIT || wallet <= 0) return null;
 
-    const newWallet = wallet - 1;
-    const newCount = dailyUsed + 1;
+    const updated: CreditRow = {
+      count: dailyUsed + 1,
+      wallet: wallet - 1,
+      ads_watched: row.ads_watched ?? 0,
+    };
 
-    await supabase
-      .from("credits")
-      .update({ wallet: newWallet, count: newCount })
-      .eq(keyField, key)
-      .eq("date", today());
+    if (supabaseConfigured()) {
+      try {
+        const supabase = await getDb(keyField);
+        await persistRow(supabase, keyField, key, updated);
+      } catch {
+        memorySave(keyField, key, {
+          count: updated.count ?? 0,
+          wallet: resolveWallet(updated),
+          ads_watched: updated.ads_watched ?? 0,
+        });
+      }
+    } else {
+      memorySave(keyField, key, {
+        count: updated.count ?? 0,
+        wallet: resolveWallet(updated),
+        ads_watched: updated.ads_watched ?? 0,
+      });
+    }
 
-    return true;
+    return toStatus(updated);
   } catch (err) {
     console.error("deductCredit error:", err);
-    return true;
+    return null;
   }
 }
 
@@ -146,8 +210,7 @@ export async function grantAdCredits(ip: string, userId?: string): Promise<Credi
   try {
     const keyField = userId ? "user_id" : "ip";
     const key = userId || ip;
-    const supabase = await getDb(keyField);
-    const row = await ensureRow(supabase, keyField, key);
+    const row = await loadRow(keyField, key);
     const wallet = resolveWallet(row);
     const dailyUsed = row.count ?? 0;
 
@@ -159,15 +222,32 @@ export async function grantAdCredits(ip: string, userId?: string): Promise<Credi
     }
 
     const grant = Math.min(BATCH_SIZE, DAILY_LIMIT - dailyUsed);
-    const adsWatched = (row.ads_watched ?? 0) + 1;
+    const updated: CreditRow = {
+      count: dailyUsed,
+      wallet: grant,
+      ads_watched: (row.ads_watched ?? 0) + 1,
+    };
 
-    await supabase
-      .from("credits")
-      .update({ wallet: grant, ads_watched: adsWatched })
-      .eq(keyField, key)
-      .eq("date", today());
+    if (supabaseConfigured()) {
+      try {
+        const supabase = await getDb(keyField);
+        await persistRow(supabase, keyField, key, updated);
+      } catch {
+        memorySave(keyField, key, {
+          count: updated.count ?? 0,
+          wallet: grant,
+          ads_watched: updated.ads_watched ?? 0,
+        });
+      }
+    } else {
+      memorySave(keyField, key, {
+        count: updated.count ?? 0,
+        wallet: grant,
+        ads_watched: updated.ads_watched ?? 0,
+      });
+    }
 
-    return toStatus({ count: dailyUsed, wallet: grant, ads_watched: adsWatched });
+    return toStatus(updated);
   } catch {
     return { error: "server_error" };
   }
@@ -175,8 +255,21 @@ export async function grantAdCredits(ip: string, userId?: string): Promise<Credi
 
 export async function claimSignupBonus(userId: string, ip: string): Promise<{ ok: boolean; message: string }> {
   try {
+    if (!supabaseConfigured()) {
+      const row = await loadRow("user_id", userId);
+      const updated: CreditRow = {
+        ...row,
+        wallet: resolveWallet(row) + BATCH_SIZE,
+      };
+      memorySave("user_id", userId, {
+        count: updated.count ?? 0,
+        wallet: resolveWallet(updated),
+        ads_watched: updated.ads_watched ?? 0,
+      });
+      return { ok: true, message: "bonus_granted" };
+    }
+
     const supabase = await createServerSupabase();
-    // signup bonus always needs server client for user context
 
     const { data: bonusRow } = await supabase
       .from("user_bonus")
@@ -193,14 +286,12 @@ export async function claimSignupBonus(userId: string, ip: string): Promise<{ ok
       signup_bonus_claimed: true,
     });
 
-    const row = await ensureRow(supabase, "user_id", userId);
-    const newWallet = resolveWallet(row) + BATCH_SIZE;
-
-    await supabase
-      .from("credits")
-      .update({ wallet: newWallet })
-      .eq("user_id", userId)
-      .eq("date", today());
+    const row = await loadRow("user_id", userId);
+    const updated: CreditRow = {
+      ...row,
+      wallet: resolveWallet(row) + BATCH_SIZE,
+    };
+    await persistRow(supabase, "user_id", userId, updated);
 
     return { ok: true, message: "bonus_granted" };
   } catch {

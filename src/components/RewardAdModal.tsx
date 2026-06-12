@@ -70,22 +70,12 @@ export default function RewardAdModal({ userId, onComplete, onClose, dailyExhaus
             <h2 className="text-lg font-bold text-center mb-1">Watch ad for +5 credits</h2>
             <p className="text-zinc-500 text-xs text-center mb-4">Max 30 images per day</p>
 
-            <div className="rounded-2xl bg-black border border-zinc-800 mb-4 relative overflow-hidden min-h-[220px]">
-              <AdSlot
-                snippetFile="adsterra-reward.html"
-                placeholder="Adsterra ad (reward popup)"
-                minHeight={200}
-                className="rounded-2xl"
-              />
-              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10">
-                <p className="text-4xl font-bold text-white drop-shadow-lg bg-black/50 px-4 py-2 rounded-xl">
+            <div className="rounded-2xl bg-black border border-zinc-800 mb-4 relative overflow-hidden">
+              <AdSlot kind="reward" placeholder="Adsterra ad (reward)" className="rounded-2xl" />
+              <div className="absolute top-2 right-2 z-10 pointer-events-none">
+                <span className="text-xs font-bold text-white bg-black/70 border border-zinc-700 px-2 py-1 rounded-lg tabular-nums">
                   {secondsLeft > 0 ? `${secondsLeft}s` : loading ? "…" : "✓"}
-                </p>
-                {secondsLeft > 0 && (
-                  <p className="text-zinc-300 text-xs mt-2 bg-black/60 px-2 py-1 rounded">
-                    Ad dekho, phir credits milenge
-                  </p>
-                )}
+                </span>
               </div>
             </div>
 
