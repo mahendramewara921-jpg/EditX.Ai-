@@ -11,13 +11,17 @@ export async function POST(req: NextRequest) {
     const result = await grantAdCredits(ip, userId);
 
     if ("error" in result) {
-      const messages: Record<string, string> = {
-        daily_limit: "Aaj ke 30 credits use ho chuke. Kal wapas aao!",
-        still_has_credits: "Abhi credits bache hain — pehle unhe use karo.",
-        server_error: "Credits update fail. Please try again.",
+      const messages: Record<string, { msg: string; remainingMs?: number }> = {
+        daily_limit: { msg: "Aaj ke 30 credits use ho chuke. Kal wapas aao!" },
+        still_has_credits: { msg: "Abhi credits bache hain — pehle unhe use karo." },
+        server_error: { msg: "Credits update fail. Please try again." },
+        ad_limit_reached: { msg: "Aaj ke liye ad watch limit poori ho gayi." },
+        ad_not_started: { msg: "Pehle ad start karo." },
+        ad_already_claimed: { msg: "Yeh ad ka credit pehle hi mil chuka hai." },
+        ad_not_finished: { msg: "Ad abhi complete nahi hua. Thoda aur wait karo." },
       };
       return NextResponse.json(
-        { error: messages[result.error] ?? "Could not grant credits." },
+        { error: messages[result.error]?.msg ?? "Could not grant credits." },
         { status: 400 }
       );
     }

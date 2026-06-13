@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateImage } from "@/lib/huggingface";
+import { generateImage, getHuggingFaceKeySummaries } from "@/lib/huggingface";
 
 export async function GET(req: NextRequest) {
+  const keys = getHuggingFaceKeySummaries();
+
   try {
     console.log('[TEST] Testing HuggingFace API key...');
     
@@ -31,7 +33,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ 
       success: false, 
       error: message,
-      keyBeingUsed: process.env.HUGGINGFACE_API_KEY?.slice(0, 8) + "..." || "missing"
+      keyBeingUsed: keys[0]?.preview || "missing"
     }, { status: 500 });
   }
 }

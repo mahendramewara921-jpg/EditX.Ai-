@@ -1,9 +1,23 @@
 import { createServerSupabase, createAnonymousSupabase } from "./supabase-server";
-import { memoryEnsure, memoryGet, memorySave } from "./credits-store";
+import {
+  memoryEnsure,
+  memoryGet,
+  memorySave,
+  getAdSession,
+  consumeAdSession,
+} from "./credits-store";
 
 export const BATCH_SIZE = 5;
 export const DAILY_LIMIT = 30;
 export const REQUEST_TIMEOUT_MS = 5000;
+
+// Reward ad policy. The user must actually sit through a minimum of
+// `REWARD_AD_DURATION_MS` before any credits are granted. This matches
+// the Adsterra reward ad policy (typically 2 minutes) and prevents
+// users from getting free credits by simply closing the modal.
+export const REWARD_AD_DURATION_MS = 2 * 60 * 1000;
+export const REWARD_AD_COOLDOWN_MS = 5 * 60 * 1000; // 5 min between ad claims
+export const REWARD_AD_MAX_PER_DAY = 12;
 
 export type CreditStatus = {
   wallet: number;
@@ -213,6 +227,7 @@ export async function grantAdCredits(ip: string, userId?: string): Promise<Credi
     const row = await loadRow(keyField, key);
     const wallet = resolveWallet(row);
     const dailyUsed = row.count ?? 0;
+    const adsWatched = row.ads_watched ?? 0;
 
     if (dailyUsed >= DAILY_LIMIT) {
       return { error: "daily_limit" };
@@ -220,12 +235,35 @@ export async function grantAdCredits(ip: string, userId?: string): Promise<Credi
     if (wallet > 0) {
       return { error: "still_has_credits" };
     }
+    if (adsWatched >= REWARD_AD_MAX_PER_DAY) {
+      return { error: "ad_limit_reached" };
+    }
+
+    // The client must call /api/credits/start-ad first, then wait at
+    // least REWARD_AD_DURATION_MS before calling this endpoint again.
+    const session = getAdSession(keyField, key);
+    if (!session) {
+      return { error: "ad_not_started" };
+    }
+    if (session.consumed) {
+      return { error: "ad_already_claimed" };
+    }
+    if (Date.now() < session.completesAt) {
+      return { error: "ad_not_finished" };
+    }
+    if (Date.now() - session.startedAt < REWARD_AD_DURATION_MS - 2_000) {
+      // Defence in depth: even if the client clock is skewed, never
+      // grant credits for an impossible-to-have-watched ad.
+      return { error: "ad_not_finished" };
+    }
+
+    consumeAdSession(keyField, key);
 
     const grant = Math.min(BATCH_SIZE, DAILY_LIMIT - dailyUsed);
     const updated: CreditRow = {
       count: dailyUsed,
       wallet: grant,
-      ads_watched: (row.ads_watched ?? 0) + 1,
+      ads_watched: adsWatched + 1,
     };
 
     if (supabaseConfigured()) {

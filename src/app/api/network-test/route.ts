@@ -1,13 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getHuggingFaceKeys } from "@/lib/huggingface";
 
 export async function GET(req: NextRequest) {
-  const apiKey = process.env.HUGGINGFACE_API_KEY || "missing";
+  const apiKey = getHuggingFaceKeys()[0];
   
   try {
     console.log('[Network Test] Starting connectivity check...');
+
+    if (!apiKey) {
+      return NextResponse.json({
+        success: false,
+        status: "missing_key",
+        message: "No HuggingFace API key configured",
+      }, { status: 500 });
+    }
     
     // Test 1: Basic HuggingFace API connectivity
-    const testUrl = "https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-xl-base-1.0";
+    const testUrl = "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-xl-base-1.0";
     
     console.log('[Network Test] Testing URL:', testUrl);
     console.log('[Network Test] Using key:', apiKey.slice(0, 8) + "...");

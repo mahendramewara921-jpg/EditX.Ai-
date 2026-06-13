@@ -42,7 +42,8 @@ export default function GeneratorForm() {
   const [enhancing, setEnhancing] = useState(false);
   const [imageUrl, setImageUrl] = useState("");
   const [creditStatus, setCreditStatus] = useState<CreditStatus | null>(null);
-  const [showRewardAd, setShowRewardAd] = useState(false);
+  const [adReadyToClaim, setAdReadyToClaim] = useState(false);
+  const [pendingAdId, setPendingAdId] = useState<string | null>(null);
   const [signupToast, setSignupToast] = useState("");
   const [error, setError] = useState("");
   const [enhanceNotice, setEnhanceNotice] = useState("");
@@ -53,6 +54,7 @@ export default function GeneratorForm() {
   const [user, setUser] = useState<{ id: string; name: string; email: string } | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
+  const [showRewardAd, setShowRewardAd] = useState(false);
 
   // Image upload / Convert mode
   const [mode, setMode] = useState<"create" | "convert">("create");
@@ -603,6 +605,20 @@ export default function GeneratorForm() {
           </p>
         )}
         {error && <p className="text-red-400 text-sm bg-red-950 border border-red-800 rounded-xl px-4 py-3">⚠ {error}</p>}
+
+        {/* Out-of-credits CTA — visible only when wallet is empty and
+            the daily limit has not been hit. This is the primary way
+            the user is led into the reward-ad flow. */}
+        {creditStatus?.canWatchAd && (
+          <button
+            type="button"
+            onClick={() => setShowRewardAd(true)}
+            className="w-full bg-emerald-500 text-black rounded-2xl py-4 min-h-[52px] font-bold text-base hover:bg-emerald-400 transition active:scale-95 touch-manipulation flex items-center justify-center gap-2 shadow-[0_0_30px_rgba(16,185,129,0.35)]"
+          >
+            <span aria-hidden>📺</span>
+            <span>Watch a 2-min ad to get +5 credits</span>
+          </button>
+        )}
 
         {/* Action Button */}
         {mode === "create" ? (

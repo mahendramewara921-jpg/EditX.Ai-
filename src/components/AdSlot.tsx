@@ -8,6 +8,9 @@ type AdSlotProps = {
   kind: AdSlotKind;
   placeholder?: string;
   className?: string;
+  /** Fired when an embedded Adsterra reward ad reports completion
+   *  via postMessage. Only wired for `kind="reward"`. */
+  onWatched?: (info: { adId: string; durationMs: number }) => void;
 };
 
 const SLOT_CONFIG: Record<
@@ -53,13 +56,45 @@ function buildAdsterraIframeHtml(adKey: string, width: number, height: number) {
     params: {},
   });
 
-  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;min-height:${height}px}</style></head><body><script>atOptions=${atOptions};<\/script><script src="https://${host}/${adKey}/invoke.js"><\/script></body></html>`;
+  // Inject a small bridge script that listens for Adsterra reward
+  // completion events and forwards them to the parent window. This
+  // lets the modal unlock the "Get credits" button the moment the ad
+  // finishes playing, even before our 2-minute fallback elapses.
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"/><style>html,body{margin:0;padding:0;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;min-height:${height}px}</style></head><body>
+<script>atOptions=${atOptions};</script>
+<script src="https://${host}/${adKey}/invoke.js"></script>
+<script>
+(function(){
+  function notifyComplete(durationMs){
+    try {
+      window.parent && window.parent.postMessage(Object.assign({type:'adsterraReward:complete', source:'adsterra'}, durationMs?{durationMs:durationMs}:{}), '*');
+    } catch(e) {}
+  }
+  // Adsterra may dispatch custom events on completion
+  ['reward:complete','reward:watched','reward:ended','reward:grant','reward-grant','reward:finish','rewardGranted','ad-complete','ad:complete'].forEach(function(evt){
+    window.addEventListener(evt, function(ev){ notifyComplete(); }, false);
+  });
+  // Fallback: if the network finishes (visibility change to hidden
+  // for >= 30 seconds), assume the reward ad played to the end.
+  var start = Date.now();
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState === 'visible') return;
+    setTimeout(function(){
+      if (document.visibilityState === 'hidden' && Date.now() - start > 30000) {
+        notifyComplete(Date.now() - start);
+      }
+    }, 2000);
+  });
+})();
+</script>
+</body></html>`;
 }
 
 export default function AdSlot({
   kind,
   placeholder = "Advertisement",
   className = "",
+  onWatched,
 }: AdSlotProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
@@ -138,6 +173,27 @@ export default function AdSlot({
       cancelled = true;
     };
   }, [adKey, cfg.file, cfg.height, cfg.width, kind]);
+
+  // Listen for Adsterra reward completion messages bubbled up from
+  // the iframe. Only act on the "reward" kind; sticky/banner ads are
+  // never rewarded with credits.
+  useEffect(() => {
+    if (kind !== "reward" || !onWatched) return;
+    function onMessage(ev: MessageEvent) {
+      const data = ev.data;
+      if (!data || typeof data !== "object") return;
+      const type = (data as { type?: string }).type;
+      if (type === "adsterraReward:complete" || type === "reward:complete" || type === "reward:grant") {
+        if (!onWatched) return;
+        onWatched({
+          adId: typeof (data as { adId?: unknown }).adId === "string" ? (data as { adId: string }).adId : "",
+          durationMs: typeof (data as { durationMs?: unknown }).durationMs === "number" ? (data as { durationMs: number }).durationMs : 0,
+        });
+      }
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [kind, onWatched]);
 
   return (
     <div
