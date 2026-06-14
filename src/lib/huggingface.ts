@@ -139,13 +139,14 @@ export async function generateImage(prompt: string, ratio: string, style: string
   ];
 
   for (const endpoint of endpoints) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const apiKey = getNextKey();
-        console.log(`Trying ${endpoint}, attempt ${attempt + 1}`);
+        console.log(`[${new Date().toISOString()}] Trying ${endpoint.split('/').pop()}, attempt ${attempt + 1}`);
 
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 30000);
+        const timeoutDuration = 45000; // Increased to 45s for mobile networks
+        const timeout = setTimeout(() => controller.abort(), timeoutDuration);
 
         const res = await fetch(endpoint, {
           method: "POST",
@@ -163,7 +164,7 @@ export async function generateImage(prompt: string, ratio: string, style: string
         clearTimeout(timeout);
 
         if (res.status === 503) {
-          console.log("Model loading, waiting...");
+          console.log("Model loading, waiting 5s...");
           await wait(5000);
           continue;
         }
@@ -173,6 +174,12 @@ export async function generateImage(prompt: string, ratio: string, style: string
           const failure = `HTTP ${res.status}: ${responseText.slice(0, 200)}`;
           failures.push(failure);
           console.log(failure);
+          
+          // Don't retry on auth errors
+          if (res.status === 401 || res.status === 403) {
+            console.error("Auth error, skipping retries");
+            break;
+          }
           continue;
         }
 
@@ -183,20 +190,27 @@ export async function generateImage(prompt: string, ratio: string, style: string
           continue;
         }
 
-        console.log(`Success! Image size: ${buffer.length} bytes`);
+        console.log(`✓ Success! Image size: ${buffer.length} bytes`);
         return `data:image/png;base64,${buffer.toString("base64")}`;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         failures.push(message);
-        console.error(`Fetch error on ${endpoint}:`, message);
-        await wait(2000);
+        console.error(`✗ Fetch error on ${endpoint.split('/').pop()}:`, message);
+        
+        // More aggressive retry for network errors on mobile
+        if (message.includes('aborted') || message.includes('network')) {
+          console.log(`Network issue detected, waiting ${(attempt + 1) * 2}s before retry...`);
+          await wait((attempt + 1) * 2000);
+        } else {
+          await wait(1000);
+        }
       }
     }
   }
 
   const lastFailure = failures.at(-1);
-  console.warn("Falling back to local SVG image:", lastFailure ?? "Unknown remote error");
-  return createLocalSvgFallback(prompt, ratio, style, lastFailure);
+  console.warn("⚠ All attempts failed. Last error:", lastFailure ?? "Unknown error");
+  throw new Error(lastFailure || "Image generation failed after all retries");
 }
 
 export async function convertImage(_image: string, _style: string, _prompt?: string): Promise<string> {

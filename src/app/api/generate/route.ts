@@ -50,6 +50,7 @@ export async function POST(req: NextRequest) {
     const enhanced = await enhancePrompt(prompt);
     const finalPrompt = `${enhanced}, ${styleTag}`;
 
+    console.log(`[Generate] User: ${uid || 'anon'}, Prompt: ${finalPrompt.slice(0, 50)}...`);
     const imageUrl = await generateImage(finalPrompt, ratio ?? "1:1", style ?? "Realistic");
 
     const after = await deductCredit(ip, uid);
@@ -60,8 +61,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ imageUrl, ...creditPayload(after) });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unknown error";
-    console.error("Generate error:", message);
+    console.error("[Generate Error]:", message);
 
+    // Better mobile error messages
+    if (message.includes("aborted") || message.includes("timeout")) {
+      return NextResponse.json({ 
+        error: "Request timeout. Slow network detected. Please check your internet connection and try again." 
+      }, { status: 504 });
+    }
     if (message.includes("loading") || message.includes("503")) {
       return NextResponse.json({ error: "Model is warming up, please try again in 30 seconds" }, { status: 503 });
     }
@@ -73,6 +80,11 @@ export async function POST(req: NextRequest) {
         error: "Image generation service is temporarily unavailable (billing issue). Please try again later or contact support.",
         billingIssue: true,
       }, { status: 402 });
+    }
+    if (message.includes("network") || message.includes("fetch")) {
+      return NextResponse.json({ 
+        error: "Network error. Please check your connection and try again." 
+      }, { status: 502 });
     }
     return NextResponse.json({ error: message }, { status: 500 });
   }
