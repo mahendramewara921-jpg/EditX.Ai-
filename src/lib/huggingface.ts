@@ -6,7 +6,17 @@ type HuggingFaceKeyEntry = {
 };
 
 function isValidHuggingFaceKey(value?: string): value is string {
-  return typeof value === "string" && value.trim().startsWith("hf_");
+  // Check if it's a valid HF key format and not a placeholder
+  if (typeof value !== "string" || !value.trim().startsWith("hf_")) {
+    return false;
+  }
+  // Ignore placeholder keys
+  const lower = value.toLowerCase();
+  if (lower.includes("your_") || lower.includes("_key_here") || lower.includes("placeholder")) {
+    return false;
+  }
+  // Check minimum length (real HF keys are at least 37 chars)
+  return value.trim().length >= 37;
 }
 
 function maskKey(value: string): string {
