@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { createClientComponentClient } from "@supabase/auth-helpers-nextjs";
+import { createClient } from "@/lib/supabase";
 
 /**
  * EditX.AI Reward Ad System
@@ -14,7 +14,7 @@ export default function RewardAdPage() {
   const [showRewardModal, setShowRewardModal] = useState(false);
   const [isClaiming, setIsClaiming] = useState(false);
   const router = useRouter();
-  const supabase = createClientComponentClient();
+  const supabase = createClient();
 
   // Timer Logic
   useEffect(() => {
