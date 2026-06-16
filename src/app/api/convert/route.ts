@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { convertImage } from "@/lib/huggingface";
+import { convertImage } from "@/lib/cloudflareAI";
 import { deductCredit, getCreditStatus, type CreditStatus } from "@/lib/credits";
 import { getClientIP } from "@/utils/getClientIP";
 
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
         imageUrl = await convertImage(image, style, prompt);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "";
-        if (msg.includes("CONVERT_HF_UNAVAILABLE") || msg.includes("not supported")) {
+        if (msg.includes("CONVERT_CF_UNAVAILABLE") || msg.includes("CONVERT_HF_UNAVAILABLE") || msg.includes("not supported")) {
           return NextResponse.json({
             useClientStylize: true,
             style,

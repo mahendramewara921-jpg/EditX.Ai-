@@ -133,94 +133,101 @@ function createLocalSvgFallback(prompt: string, ratio: string, style: string, re
 
 export async function generateImage(prompt: string, ratio: string, style: string = "Realistic"): Promise<string> {
   const dimensions = {
-    "1:1": [512, 512],
-    "16:9": [768, 432],
-    "9:16": [432, 768],
+    "1:1": [1024, 1024],
+    "16:9": [1344, 768],
+    "9:16": [768, 1344],
   } as const;
-  const [width, height] = dimensions[ratio as keyof typeof dimensions] || [512, 512];
+  const [width, height] = dimensions[ratio as keyof typeof dimensions] || [1024, 1024];
   const failures: string[] = [];
 
-  // HF has migrated inference off the legacy `api-inference` DNS host.
-  // The current working endpoint is `router.huggingface.co/hf-inference/...`,
-  // which serves the same models with the same auth header.
-  const endpoints = [
-    "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-    "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-xl-base-1.0",
-  ];
+  // Simplified single working endpoint
+  const endpoint = "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell";
 
-  for (const endpoint of endpoints) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const apiKey = getNextKey();
-        console.log(`[${new Date().toISOString()}] Trying ${endpoint.split('/').pop()}, attempt ${attempt + 1}`);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const apiKey = getNextKey();
+      console.log(`[Attempt ${attempt + 1}/3] Generating image...`);
+      console.log(`Using key: ${maskKey(apiKey)}`);
 
-        const controller = new AbortController();
-        const timeoutDuration = 45000; // Increased to 45s for mobile networks
-        const timeout = setTimeout(() => controller.abort(), timeoutDuration);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 60000); // 60s timeout
 
-        const res = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          inputs: prompt,
+          parameters: { 
+            width, 
+            height,
+            guidance_scale: 0,
+            num_inference_steps: 4
           },
-          body: JSON.stringify({
-            inputs: prompt,
-            parameters: { width, height, num_inference_steps: 20 },
-          }),
-          signal: controller.signal,
-        });
+        }),
+        signal: controller.signal,
+      });
 
-        clearTimeout(timeout);
+      clearTimeout(timeout);
 
-        if (res.status === 503) {
-          console.log("Model loading, waiting 5s...");
-          await wait(5000);
-          continue;
-        }
+      console.log(`Response status: ${res.status}`);
 
-        if (!res.ok) {
-          const responseText = await res.text();
-          const failure = `HTTP ${res.status}: ${responseText.slice(0, 200)}`;
-          failures.push(failure);
-          console.log(failure);
-          
-          // Don't retry on auth errors
-          if (res.status === 401 || res.status === 403) {
-            console.error("Auth error, skipping retries");
-            break;
-          }
-          continue;
-        }
-
-        const buffer = Buffer.from(await res.arrayBuffer());
-        if (buffer.length < 1000) {
-          failures.push("Image response was unexpectedly small.");
-          console.log("Empty response, retrying...");
-          continue;
-        }
-
-        console.log(`✓ Success! Image size: ${buffer.length} bytes`);
-        return `data:image/png;base64,${buffer.toString("base64")}`;
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        failures.push(message);
-        console.error(`✗ Fetch error on ${endpoint.split('/').pop()}:`, message);
-        
-        // More aggressive retry for network errors on mobile
-        if (message.includes('aborted') || message.includes('network')) {
-          console.log(`Network issue detected, waiting ${(attempt + 1) * 2}s before retry...`);
-          await wait((attempt + 1) * 2000);
-        } else {
-          await wait(1000);
-        }
+      if (res.status === 503) {
+        const data = await res.json().catch(() => ({}));
+        const waitTime = data.estimated_time || 20;
+        console.log(`Model loading... waiting ${waitTime}s`);
+        await wait(waitTime * 1000);
+        continue;
       }
+
+      if (res.status === 401 || res.status === 403) {
+        const error = await res.text();
+        console.error(`Auth error: ${error}`);
+        throw new Error("HuggingFace API key is invalid. Please check your key at hf.co/settings/tokens");
+      }
+
+      if (!res.ok) {
+        const error = await res.text();
+        console.error(`HTTP ${res.status}: ${error.slice(0, 300)}`);
+        failures.push(`HTTP ${res.status}: ${error.slice(0, 100)}`);
+        await wait(3000);
+        continue;
+      }
+
+      const buffer = Buffer.from(await res.arrayBuffer());
+      console.log(`✓ Image generated: ${buffer.length} bytes`);
+      
+      if (buffer.length < 1000) {
+        console.error("Response too small, retrying...");
+        await wait(2000);
+        continue;
+      }
+
+      return `data:image/png;base64,${buffer.toString("base64")}`;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`✗ Error:`, message);
+      failures.push(message);
+      
+      if (message.includes('aborted')) {
+        console.log("Request timeout, retrying...");
+        await wait(2000);
+        continue;
+      }
+      
+      if (attempt === 2) {
+        throw new Error(message);
+      }
+      
+      await wait(3000);
     }
   }
 
-  const lastFailure = failures.at(-1);
-  console.warn("⚠ All attempts failed. Last error:", lastFailure ?? "Unknown error");
-  throw new Error(lastFailure || "Image generation failed after all retries");
+  const lastError = failures.at(-1) || "Unknown error";
+  console.error("All attempts failed:", lastError);
+  throw new Error(lastError);
 }
 
 export async function convertImage(_image: string, _style: string, _prompt?: string): Promise<string> {

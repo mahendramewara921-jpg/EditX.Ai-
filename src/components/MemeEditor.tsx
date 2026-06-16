@@ -101,7 +101,10 @@ export default function MemeEditor({
   const cachedImageRef = useRef<HTMLImageElement | null>(null);
   const cachedSrcRef = useRef("");
 
-  onRenderedRef.current = onRendered;
+  // Keep ref up-to-date when onRendered prop changes
+  useEffect(() => {
+    onRenderedRef.current = onRendered;
+  }, [onRendered]);
 
   const [layers, setLayers] = useState<Record<MemeLayerId, LayerState>>(DEFAULT_LAYERS);
   const [activeLayer, setActiveLayer] = useState<MemeLayerId>("bottom");

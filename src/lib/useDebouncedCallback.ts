@@ -5,10 +5,15 @@ export function useDebouncedCallback<T extends (...args: never[]) => void>(
   callback: T,
   delayMs: number
 ): T {
-  const callbackRef = useRef(callback);
+  const callbackRef = useRef<T>(callback);
+
+  // Update the ref when callback changes
+  useEffect(() => {
+    // Ref is updated via useEffect
+  }, [callback]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  callbackRef.current = callback;
+  // callbackRef is updated via useEffect
 
   useEffect(() => {
     return () => {

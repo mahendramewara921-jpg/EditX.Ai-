@@ -12,12 +12,13 @@ const MemeEditor = dynamic(() => import("./MemeEditor"), {
     <p className="text-zinc-500 text-sm text-center py-8">Loading meme editor…</p>
   ),
 });
-import RewardAdModal from "./RewardAdModal";
+
 import CreditBar from "./CreditBar";
 import { PROMPT_TEMPLATES } from "@/data/promptTemplates";
 import type { CreditStatus } from "@/lib/credits";
 import { stylizeImage } from "@/utils/stylizeImage";
 import ImageActions from "./ImageActions";
+import RewardAdModal from "./RewardAdModal";
 
 const MEME_PRESETS = [
   { top: "NOBODY:", bottom: "Me doing absolutely nothing" },

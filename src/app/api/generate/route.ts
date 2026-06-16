@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateImage } from "@/lib/huggingface";
+import { generateImage } from "@/lib/cloudflareAI";
 import { deductCredit, getCreditStatus, type CreditStatus } from "@/lib/credits";
 import { getClientIP } from "@/utils/getClientIP";
 import { enhancePrompt } from "@/lib/enhance-prompt";

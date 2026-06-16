@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateImage, getHuggingFaceKeySummaries } from "@/lib/huggingface";
+import { generateImage } from "@/lib/cloudflareAI";
 
 export async function GET(req: NextRequest) {
   const keys = getHuggingFaceKeySummaries();

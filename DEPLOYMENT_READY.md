@@ -50,7 +50,10 @@ npm start      # Production server
 ## 🔧 Environment Variables
 ```env
 # Core
-HUGGINGFACE_API_KEY=your_huggingface_api_key_here
+# Key Rotation ke liye index use karein (_1, _2, etc.)
+HUGGINGFACE_API_KEY_1=hf_your_primary_key_here
+HUGGINGFACE_API_KEY_2=hf_your_backup_key_here
+
 GEMINI_API_KEY=your_gemini_api_key_here
 
 # Ads
